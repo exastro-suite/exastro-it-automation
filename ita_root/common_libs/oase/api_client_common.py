@@ -17,7 +17,7 @@ from flask import g
 import requests
 import json
 from urllib.parse import urlparse
-from jinja2 import Template
+from jinja2.sandbox import SandboxedEnvironment
 import datetime
 import time
 import copy
@@ -25,6 +25,11 @@ import traceback
 import jmespath
 
 from common_libs.common.exception import AppException
+from common_libs.common.ssl_verify import is_ssl_verify_enabled, log_cert_verify_error, ENV_EVENT_COLLECTION
+
+# SSTI対策: ユーザー入力のテンプレートはサンドボックス化されたJinja2環境でレンダリングする
+_sandbox_env = SandboxedEnvironment()
+
 
 class APIClientCommon:
     """
@@ -83,7 +88,10 @@ class APIClientCommon:
         no_proxy_large = os.environ['NO_PROXY'] if "NO_PROXY" in os.environ else ""
         no_proxy_small = os.environ['no_proxy'] if "no_proxy" in os.environ else ""
         # SSL 証明書の検証無効(verify = False)の設定
-        if no_proxy_large.find(noproxy_host) > -1 or \
+        if is_ssl_verify_enabled(ENV_EVENT_COLLECTION):
+            # 環境変数 EVENT_COLLECTION_SSL_VERIFY_ENABLED=TRUE の場合は証明書を検証する
+            self.verify = True
+        elif no_proxy_large.find(noproxy_host) > -1 or \
            no_proxy_small.find(noproxy_host) > -1:
             # 環境変数NO_PROXYに、接続先のドメインが存在していた場合、
             # プロキシ経由だと、Authorizationヘッダーがプロキシで破棄され、接続出来なくなる
@@ -109,7 +117,7 @@ class APIClientCommon:
             return setting_temaplte
 
         try:
-            template = Template(str(setting_temaplte))
+            template = _sandbox_env.from_string(str(setting_temaplte))
 
             res = template.render(
                 EXASTRO_LAST_FETCHED_EVENT_IS_EXIST=True if self.last_fetched_event else False,  # （最新）前回取得イベントの存在フラグ
@@ -151,6 +159,7 @@ class APIClientCommon:
             # g.applogger.debug("URL................{}".format(self.url))
             # g.applogger.debug("AUTH_TOKEN.........{}".format(self.auth_token))
             # g.applogger.debug("verify.............{}".format(self.verify))
+            # g.applogger.debug("headers....................{}".format(self.headers))
             # g.applogger.debug("env.NO_PROXY.......{}".format(os.environ['NO_PROXY']))
             # g.applogger.debug("proxies............{}".format(proxies))
             g.applogger.debug("Request Parameter..........{}".format(self.parameter))
@@ -189,6 +198,8 @@ class APIClientCommon:
             return False, api_response
 
         except Exception as e:
+            # 証明書検証エラーの場合は専用のログを出力する
+            log_cert_verify_error(e, self.url, ENV_EVENT_COLLECTION)
             raise AppException("AGT-10029", [e, "HTTP-API Request"])
 
     def get_new_events(self, raw_json, now_time):

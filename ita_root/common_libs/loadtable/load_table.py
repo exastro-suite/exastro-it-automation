@@ -24,10 +24,13 @@ import copy
 import re
 import gc
 
+import common_libs.column
+
 from flask import g
 from common_libs.column import *  # noqa: F403
 from common_libs.common import *  # noqa: F403
 from common_libs.common.util import print_exception_msg, get_iso_datetime, arrange_stacktrace_format
+from common_libs.common.validate_callable import get_validate_callable
 
 
 # 定数
@@ -189,7 +192,6 @@ class loadTable():
             REST_KEY_LAST_JNL_REG_DATETIME: COLNAME_JNL_REG_DATETIME,
             REST_KEY_LAST_JNL_ACTION_CLASS: COLNAME_JNL_ACTION_CLASS,
         }
-
 
     # message設定
     def reset_message(self):
@@ -694,12 +696,10 @@ class loadTable():
             col_class_name = self.get_col_class_name(rest_key)
             if col_class_name is None:
                 col_class_name = 'TextColumn'
-            eval_class_str = "{}(self.objdbca,self.objtable,rest_key,cmd_type)".format(col_class_name)
-            objcolumn = eval(eval_class_str)
+            col_class = get_validate_callable(common_libs.column, col_class_name)
+            objcolumn = col_class(self.objdbca, self.objtable, rest_key, cmd_type)
         except Exception:
-            col_class_name = 'TextColumn'
-            eval_class_str = "{}(self.objdbca,self.objtable,rest_key,cmd_type)".format(col_class_name)
-            objcolumn = eval(eval_class_str)
+            objcolumn = common_libs.column.TextColumn(self.objdbca, self.objtable, rest_key, cmd_type)
 
         # objcolumnを設定
         if rest_key in self.objtable[COLINFO]:
@@ -724,15 +724,11 @@ class loadTable():
             self.set_columnclass(rest_key, cmd_type)
             objcol = self.get_objcol(rest_key)
             if objcol is None:
-                col_class_name = 'TextColumn'
-                eval_class_str = "{}(self.objdbca,self.objtable,rest_key,cmd_type)".format(col_class_name)
-                objcolumn = eval(eval_class_str)
+                objcolumn = common_libs.column.TextColumn(self.objdbca, self.objtable, rest_key, cmd_type)
             else:
                 objcolumn = objcol.get('objcolumn')
             if self.is_columnclass(rest_key) is False:
-                col_class_name = 'TextColumn'
-                eval_class_str = "{}(self.objdbca,self.objtable,rest_key,cmd_type)".format(col_class_name)
-                objcolumn = eval(eval_class_str)
+                objcolumn = common_libs.column.TextColumn(self.objdbca, self.objtable, rest_key, cmd_type)
 
         return objcolumn
 
@@ -922,6 +918,7 @@ class loadTable():
 
                 # シートタイプが「参照用(5, 6)」の場合、専用の検索条件生成処理
                 ref_where_str = ''
+                ref_bind_value_list = []
                 if str(self.get_sheet_type()) in ["5", "6"]:
                     base_datetime_condition = parameter.get('base_datetime')
                     if not base_datetime_condition:
@@ -956,21 +953,21 @@ class loadTable():
                                         from `{table_name}` as tbl
                                         where `{table_name}`.HOST_ID = tbl.HOST_ID
                                         and DISUSE_FLAG = "0"
-                                        and tbl.BASE_TIMESTAMP <= '{base_datetime}'
+                                        and tbl.BASE_TIMESTAMP <= %s
                                     )
                                     and DISUSE_FLAG = "0"
-                                """).format(table_name=table_name, base_datetime=base_datetime).strip()
+                                """).format(table_name=table_name).strip()
                             else:  # シートタイプが「6: 参照用（オペレーションあり）」
                                 ref_where_str = textwrap.dedent("""
                                     BASE_TIMESTAMP = (
                                         select max(BASE_TIMESTAMP)
                                         from `{table_name}` as tbl
                                         where DISUSE_FLAG = "0"
-                                        and tbl.BASE_TIMESTAMP <= '{base_datetime}'
+                                        and tbl.BASE_TIMESTAMP <= %s
                                     )
                                     and DISUSE_FLAG = "0"
-                                """).format(table_name=table_name, base_datetime=base_datetime).strip()
-
+                                """).format(table_name=table_name).strip()
+                            ref_bind_value_list.append(base_datetime)
                         # parameterから「基準日時(key:base_datetime)」を削除する
                         parameter.pop('base_datetime')
 
@@ -1115,6 +1112,8 @@ class loadTable():
                     else:
                         conjunction = 'where'
                         where_str = '{} {}'.format(conjunction, ref_where_str)
+                    # 参照用検索条件はwhere句の末尾に結合するため、バインド値も末尾に追加
+                    bind_value_list.extend(ref_bind_value_list)
 
             elif mode in ['jnl', 'excel_jnl', 'count_jnl', 'jnl_all', 'excel_jnl_all', 'jnl_count_all']:
                 # 履歴テーブル
@@ -1815,9 +1814,31 @@ class loadTable():
                                     self.set_message(dict_msg, rest_key, MSG_LEVEL_ERROR)
                                     continue
 
+                                # Path Traversal対策：rest_val(ファイル名)にディレクトリ区切りや".."等が
+                                # 含まれる場合は拒否する。この書き込みはファイル名の正規表現チェック
+                                # (check_basic_valid、下のbefore_iud_actionで呼ばれる)より前に実行されるため、
+                                # ここで未検証のまま書き込むとそのチェックをすり抜けてしまう
+                                if is_invalid_file_name(rest_val):  # noqa: F405
+                                    dict_msg = {
+                                        'status_code': '',
+                                        'msg_args': '',
+                                        'msg': g.appmsg.get_api_message('MSG-00036', [rest_val])
+                                    }
+                                    self.set_message(dict_msg, rest_key, MSG_LEVEL_ERROR)
+                                    continue
+
                                 tmp_file_dir = os.path.join(tmp_path, rest_key)
                                 retry_makedirs(tmp_file_dir)  # noqa: F405
-                                tmp_file_path = os.path.join(tmp_file_dir, rest_val)
+                                try:
+                                    tmp_file_path = safe_path_join(tmp_file_dir, rest_val)  # noqa: F405
+                                except ValueError:
+                                    dict_msg = {
+                                        'status_code': '',
+                                        'msg_args': '',
+                                        'msg': g.appmsg.get_api_message('MSG-00036', [rest_val])
+                                    }
+                                    self.set_message(dict_msg, rest_key, MSG_LEVEL_ERROR)
+                                    continue
                                 upload_file(tmp_file_path, entry_file[rest_key])
                                 record_file_paths[rest_key] = tmp_file_path
 
@@ -2486,14 +2507,16 @@ class loadTable():
             else:
                 external_validate_path = 'common_libs.validate.valid_{}'.format(self.get_menu_id())
             exec_func = importlib.import_module(external_validate_path)  # noqa: F841
-            eval_str = 'exec_func.{}(self.objdbca, self.objtable, target_option)'.format(exec_config)
-            tmp_exec = eval(eval_str)
-
-            if tmp_exec[0] is not True:
+            try:
+                tmp_exec = get_validate_callable(exec_func, exec_config)(self.objdbca, self.objtable, target_option)
+                if tmp_exec[0] is not True:
+                    retBool = False
+                    msg = tmp_exec[1]
+                else:
+                    target_option = tmp_exec[2]
+            except ValueError as e:
                 retBool = False
-                msg = tmp_exec[1]
-            else:
-                target_option = tmp_exec[2]
+                msg = str(e)
 
         return retBool, msg, target_option,
 
@@ -2518,13 +2541,16 @@ class loadTable():
             else:
                 external_validate_path = 'common_libs.validate.valid_{}'.format(self.get_menu_id())
             exec_func = importlib.import_module(external_validate_path)  # noqa: F841
-            eval_str = 'exec_func.{}(self.objdbca, self.objtable, target_option)'.format(exec_config)
-            tmp_exec = eval(eval_str)
-            if tmp_exec[0] is not True:
+            try:
+                tmp_exec = get_validate_callable(exec_func, exec_config)(self.objdbca, self.objtable, target_option)
+                if tmp_exec[0] is not True:
+                    retBool = False
+                    msg = tmp_exec[1]
+                else:
+                    target_option = tmp_exec[2]
+            except ValueError as e:
                 retBool = False
-                msg = tmp_exec[1]
-            else:
-                target_option = tmp_exec[2]
+                msg = str(e)
 
         return retBool, msg, target_option,
 

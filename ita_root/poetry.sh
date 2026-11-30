@@ -1,6 +1,12 @@
-cd ita_ag_oase
+cd ita_ag_ansible_execution
+poetry update
+cd ../ita_ag_oase
 poetry update
 cd ../ita_api_admin
+poetry update
+cd ../ita_api_ansible_execution_receiver
+poetry update
+cd ../ita_api_mcp_server
 poetry update
 cd ../ita_api_oase_receiver
 poetry update
@@ -8,7 +14,9 @@ cd ../ita_api_organization
 poetry update
 cd ../ita_by_ansible_execute
 poetry update
-cd ../ita_by_ansible_legacy_role_vars_listup
+cd ita_ansible_agent
+poetry update
+cd ../../ita_by_ansible_legacy_role_vars_listup
 poetry update
 cd ../ita_by_ansible_legacy_vars_listup
 poetry update

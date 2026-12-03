@@ -11,7 +11,13 @@ Conductorの内容を参照したい場合にはツール`get_conductor_class`�
     - nodeNumber: そのConductorに含まれるnode(`"node-N"`というキーの要素)の総数に1だけ足した数
     - terminalNumber: そのConductorに含まれるterminal(`"type": "in"`もしくは`"type": "out"`が含まれる要素)の総数に1だけ足した数
   - 各nodeのx座標を次のように設定すること。
-    - 各lineで設定されている`outTerminal`のx座標に84だけ足した数が`inTerminal`のx座標となるように、各terminalが属しているnodeのx座標を調整すること。
+    - 各lineについて、outNode側（左・前のノード）を L、inNode側（右・後ろのノード）を R とする。
+    - R のx = L のx + 間隔とし、間隔は次の計算式で決定する。
+        - `L`の`type`が`movement`の場合、(250 + `movement_name`の文字数 * 15) とする。ただし、350未満の場合は350、600を超える場合は600とする
+        - `L`の`type`が`call`の場合、(250 + `call_conductor_name`の文字数 * 15) とする。ただし、350未満の場合は350、600を超える場合は600とする
+        - `L`の`type`が`start`, `end`, `pause`, `parallel-branch`, `merge`, `conditional-branch`, `status-file-branch`の場合、300
+    - Exampleのjsonのx座標はこれに従ってないのでこちらのルールを優先する
+
 
 ## Minimal conductor_data Example
 ```json

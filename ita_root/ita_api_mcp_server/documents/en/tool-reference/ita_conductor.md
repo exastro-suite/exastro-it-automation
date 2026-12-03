@@ -11,7 +11,12 @@ Prioritize these instructions over sample values for the following items:
     - nodeNumber: The total number of nodes (elements with keys like `"node-N"`) in the Conductor plus 1
     - terminalNumber: The total number of terminals (elements containing `"type": "in"` or `"type": "out"`) in the Conductor plus 1
   - Set the x-coordinate of each node as follows:
-    - Adjust the x-coordinate of the node to which each terminal belongs so that the x-coordinate of the `inTerminal` is the x-coordinate of the `outTerminal` set in each line plus 84.
+    - For each line, let L be the outNode side (the left/earlier node) and R be the inNode side (the right/later node).
+    - R's x = L's x + spacing, determined by the following formula.
+        - If L's `type` is `movement`: (250 + the character length of `movement_name` × 15), floored at 350 if it falls below 350, and capped at 600 if it exceeds 600.
+        - If L's `type` is `call`: (250 + the character length of `call_conductor_name` × 15), floored at 350 if it falls below 350, and capped at 600 if it exceeds 600.
+        - If L's `type` is `start`, `end`, `pause`, `parallel-branch`, `merge`, `conditional-branch`, or `status-file-branch`: 300.
+    - The x-coordinates in the example JSON below do not follow this rule; prioritize this rule over them.
 
 ## Minimal conductor_data Example
 ```json
